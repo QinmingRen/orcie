@@ -37,7 +37,8 @@ function ended(state: "done" | "fired" | "cancelled", endedAt: string | undefine
   return endedAt ? t(`reminders.ended.${state}.at`, { at: at(endedAt) }) : t(`reminders.ended.${state}`);
 }
 
-export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, onBack }: {
+export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, onBack, member=false }: {
+  member?:boolean;
   api: Api; agents: readonly PlanAgent[];
   /** Show one agent only; undefined for everyone. */
   agentId?: string | undefined;
@@ -108,11 +109,11 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
         {tr("agent.menu.reminders")}
       </h1>
-      <p className="admin-sub page-lead">{tr("reminders.lead")}</p>
+      <p className="admin-sub page-lead">{tr(member ? "memberRoles.myReminders" : "reminders.lead")}</p>
       <div className="plans-filters">
         <label>{tr("reminders.agent")}
           <select data-testid="plans-agent" value={agentId ?? ""} onChange={(e) => onPickAgent(e.target.value || undefined)}>
-            <option value="">{tr("reminders.allAgents")}</option>
+            <option value="">{tr(member ? "memberRoles.myScope" : "reminders.allAgents")}</option>
             {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
           </select>
         </label>
@@ -150,7 +151,7 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
                 {r.state === "pending" ? `${at(r.dueAt)} (${when(r.dueAt)})` : ended(r.state, r.endedAt)}
               </small>
             </span>
-            {r.state === "pending" ? (
+            {!member && r.state === "pending" ? (
               confirming === r.id ? (
                 <span className="plans-actions" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); keep(r.id); } }}>
                   <button type="button" className="danger" data-testid="reminder-cancel-confirm" aria-disabled={cancelling} aria-describedby={noteId(r.id)} onClick={() => void cancel(r.id)}>{tr("reminders.cancelIt")}</button>

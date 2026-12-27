@@ -143,12 +143,14 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
 export const memberDmOwnersLine = (owners: unknown, coOwners?: unknown): string =>
   coOwners === true || (typeof owners === "number" && Number.isInteger(owners) && owners >= 2) ? t("side.memberDm.owners") : t("side.memberDm.owner");
 
-export function Sidebar({ roleTools, noPeople = false, agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenAgents, agentsOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
+export function Sidebar({ onMembers, onRooms, roleTools, noPeople = false, agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenAgents, agentsOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
   /** D94: who is signed in, shown at the top of the account menu. */
   me?: AccountView["me"];
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   /** A member, not the owner: the empty sections say nothing about hiring. */
-  roleTools?: { mode: "admin" | "member"; open: () => void } | undefined;
+  onMembers?: (()=>void) | undefined;
+  onRooms?: (()=>void) | undefined;
+  roleTools?: { open: () => void } | undefined;
   memberView?: boolean;
   /** D109: a member changes their own password (404 for a Google-only member, said in the form). */
   onChangePassword?: ((current: string, next: string) => Promise<void>) | undefined;
@@ -266,7 +268,7 @@ export function Sidebar({ roleTools, noPeople = false, agentsLoaded = false, ver
     // #194 [automapal-orcie-frontend]: a member has no empty "Agent chats" (a heading and toggle over an empty list, with nothing to say).
     ...(memberView && !shown.some((c) => c.kind === "agent-pair" && !isFormer(c)) ? [] : [["section-agent-chats", tr("side.agentChats"), shown.filter((c) => c.kind === "agent-pair" && !isFormer(c)), undefined] as [string, string, readonly ConversationView[], undefined]]),
     // D116: a member's own DMs with the agents they were let message; the owners see every member's, apart from their own DMs.
-    ...(shown.some((c) => c.kind === "member-dm") ? [[memberView ? "section-member-direct" : "section-member-chats", memberView ? tr("side.agents") : tr("side.memberChats"), shown.filter((c) => c.kind === "member-dm"), undefined] as [string, string, readonly ConversationView[], undefined]] : []),
+    ...(shown.some((c) => c.kind === "member-dm") ? [[memberView ? "section-member-direct" : "section-member-chats", memberView ? tr("side.agents") : tr("side.memberChats"), shown.filter((c) => c.kind === "member-dm"), memberView && onNewAgent ? { label: tr("side.hireAgent"), testId:"new-agent", onClick:onNewAgent } : undefined] as [string, string, readonly ConversationView[], {label:string;testId:string;onClick:()=>void}|undefined]] : []),
     ...(former.length > 0 ? [["section-former", tr("side.former"), former, undefined] as [string, string, readonly ConversationView[], undefined]] : []),
   ];
   return (
@@ -297,9 +299,11 @@ export function Sidebar({ roleTools, noPeople = false, agentsLoaded = false, ver
           {onOpenReminders ? <NavRow icon="clock" label={tr("side.reminders")} testId="open-reminders" current={!!remindersOpen} onClick={onOpenReminders} ariaLabel={tr("agent.menu.reminders")} hint={tr("side.reminders.hint")} /> : null}
           {onOpenAgents ? <NavRow icon="people" label={tr("side.agents")} testId="open-agents" current={!!agentsOpen} onClick={onOpenAgents} hint={tr("side.agents.hint")} /> : null}
           {onOpenTasks ? <NavRow icon="list" label={tr("side.tasks")} testId="open-tasks" current={!!tasksOpen} onClick={onOpenTasks} hint={tr("side.tasks.hint")} /> : null}
-          {roleTools ? <NavRow icon="people" label={tr(roleTools.mode === "admin" ? "memberRoles.admin" : "memberRoles.member")} testId="open-member-roles" onClick={roleTools.open} /> : null}
+          {roleTools ? <NavRow icon="people" label={tr("memberRoles.admin")} testId="open-member-roles" onClick={roleTools.open} /> : null}
           {onOpenOrg ? <NavRow icon="org" label={tr("side.org")} testId="open-org" current={!!orgOpen} onClick={onOpenOrg} hint={tr("side.org.hint")} /> : null}
           {onOpenPasswords ? <NavRow icon="key" label={tr("side.passwords")} testId="open-passwords" current={!!passwordsOpen} onClick={onOpenPasswords} hint={tr("side.passwords.hint")} /> : null}
+          {onMembers ? <NavRow icon="people" label={tr("side.people")} testId="open-people" onClick={onMembers}/> : null}
+          {onRooms ? <NavRow icon="org" label={tr("memberRoles.roomsAdmin")} testId="open-room-admin" onClick={onRooms}/> : null}
           {onOpenPage && !noPeople ? <NavRow icon="people" label={tr("side.people")} testId="open-people" current={page === "people"} onClick={() => onOpenPage("people")} ariaLabel={tr("side.people.aria")} hint={tr("side.people.hint")} /> : null}
           {onOpenAudit ? <NavRow icon="list" label={tr("side.audit")} testId="open-audit" current={!!auditOpen} onClick={onOpenAudit} hint={tr("side.audit.hint")} /> : null}
           {onOpenPage ? <NavRow icon="gear" label={tr("side.settings")} testId="open-settings" current={page === "settings"} onClick={() => onOpenPage("settings")} hint={tr("side.settings.hint")} /> : null}
@@ -308,7 +312,7 @@ export function Sidebar({ roleTools, noPeople = false, agentsLoaded = false, ver
         {sections.map(([id, label, items, add]) => (
           <Section key={id} id={id} label={label} items={items} collapsed={isCollapsed(collapsed, id)} onToggle={() => toggle(id)} render={row} add={add}
             empty={q ? (items.length === 0 ? tr("side.noMatches") : undefined) : (memberView ? memberEmpty(id) : emptyText(id))}
-            extra={id === "section-direct" && onAddExternal ? { label: tr("side.addExternal"), testId: "external-add", onClick: onAddExternal } : undefined}
+            extra={(id === "section-direct" || id === "section-member-direct") && onAddExternal ? { label: tr("side.addExternal"), testId: "external-add", onClick: onAddExternal } : undefined}
             after={id === "section-rooms" && archivedRooms.length > 0 ? (
               <div className="archived-rooms" data-testid="archived-rooms">
                 <button type="button" className="section-extra" data-testid="archived-toggle" aria-expanded={archivedShown} onClick={() => setArchivedOpen((o) => !o)}>

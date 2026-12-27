@@ -3652,11 +3652,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const ids = managedBy(personId);
           if (!ids.length) return send(res, 200, { personId, tasks: [], requests: [] });
           refreshRequests();
-          const pending = requests.list("open").filter(r => ids.includes(r.agentId) &&
-            rooms.includes(r.conversationId) && canSee(p!, r.conversationId) && r.kind !== "password");
+          const pending = rolePolicy?.custom(personId) && !rolePolicy.allows(personId,"needs") ? [] :
+            requests.list("open").filter(r => ids.includes(r.agentId) &&
+            rooms.includes(r.conversationId) && canSee(p!, r.conversationId) && r.kind !== "password" &&
+            (!rolePolicy?.custom(personId) || r.kind !== "approval"));
           return send(res, 200, {
             personId,
-            tasks: tasks.list({ agentIds: ids }).map(({ id, agentId, title, state, held, cancelled, updatedAt }) =>
+            tasks: rolePolicy?.custom(personId) && !rolePolicy.allows(personId,"tasks") ? [] :
+              tasks.list({ agentIds: ids }).map(({ id, agentId, title, state, held, cancelled, updatedAt }) =>
               ({ id, agentId, title, state, held, cancelled, updatedAt })),
             requests: pending.map(({ id, agentId, conversationId, title, createdAt }) =>
               ({ id, agentId, conversationId, title, createdAt })),
@@ -3755,6 +3758,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             req.resume();
             const code = people.denial(session.person.id, clock.now()) ? "denied" : "pending";
             return send(res, 403, { error: code, code });
+          }
+          if (rolePolicy?.custom(session.person.id) && pat) {
+            const cap = pat.startsWith("/api/requests") ? "needs" : pat === "/api/tasks" ? "tasks"
+              : pat === "/api/tasks/:id/cancel" ? "cancelTasks"
+              : (pat === "/api/reminders" || pat === "/api/promises") ? "reminders" : undefined;
+            if (cap && !rolePolicy.allows(session.person.id,cap)) { req.resume(); return notFound(res); }
           }
           const memberRoute = !!pat && !pat.startsWith("/api/2fa");
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
@@ -4633,17 +4642,77 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const me = people.get(session.person.id);
           if (!me || me.state !== "approved") return notFound(res);
           const members = people.list().filter(p => p.role === "member" && p.state === "approved");
-          if (isFirstOwner(me)) {
+          const view = url.searchParams.get("view");
+          const editor = !isFirstOwner(me) && canPost(me) && rolePolicy.allows(me.id, "rolesAdmin");
+          if (view === "membersAdmin" || view === "roomsAdmin" || view === "agentsAdmin") {
+            // Administrative capabilities never grant a conversation, a reporting relationship or an execution credential.
+            if (!canPost(me) || !rolePolicy.allows(me.id, view)) return notFound(res);
+            const editable = members.filter(p => p.id !== me.id && !rolePolicy.isAdmin(p.id));
+            const rooms = view === "roomsAdmin" ? store.conversations().filter(c =>
+              c.kind === "room" && !mirrors.byConversation(c.id) && !roomIsShared(c.id)) : [];
+            const agents = view === "agentsAdmin" ? store.agents().filter(a => a.role === "worker" &&
+              a.providerId !== HOST_PROVIDER && a.providerId !== CONNECTED_PROVIDER) : [];
+            if (method === "POST") {
+              const op = b["op"];
+              const target = editable.find(p => p.id === b["personId"]);
+              const room = rooms.find(c => c.id === b["roomId"]);
+              const agent = agents.find(a => a.id === b["agentId"]);
+              if (view === "membersAdmin" && target && op === "send" && typeof b["allow"] === "boolean") {
+                const grants = people.grants(target.id);
+                if (!setAccessAudited(target.id,{...grants,role:"member",canSend:b["allow"]})) return notFound(res);
+                audit.record({kind:"person.access",detail:me.id+" send "+target.id+" "+b["allow"]},clock.now());
+              } else if (view === "membersAdmin" && target && op === "disable") {
+                people.setState(target.id,"disabled",clock.now());
+                endAgentGrants({personId:target.id});
+                cutStreams(sessions.deletePerson(target.id));
+                clearStaleManagers();
+                audit.record({kind:"person.state",detail:me.id+" disabled "+target.id},clock.now());
+              } else if (view === "roomsAdmin" && room && target && (op === "admit" || op === "remove")) {
+                if (room.archived) return notFound(res);
+                const g = people.grants(target.id);
+                const next = op === "admit" ? [...new Set([...g.rooms,room.id])] : g.rooms.filter(r=>r!==room.id);
+                if (!setAccessAudited(target.id,{role:"member",canSend:target.canSend,rooms:next,agents:g.agents})) return notFound(res);
+                audit.record({kind:"person.access",detail:me.id+" "+op+" "+target.id+" room "+room.id},clock.now());
+              } else if (view === "roomsAdmin" && room && (op === "archive" || op === "restore" || op === "rename")) {
+                const parsed = parseUpdateRoom(op === "rename" ? {title:b["title"]} : {archived:op === "archive"});
+                if (!parsed.ok) return send(res,400,{error:"invalid",code:"invalid"});
+                const changed = store.updateRoom(room.id,parsed.value);
+                if (!changed || changed === "not-member") return notFound(res);
+                audit.record({kind:"room.updated",detail:me.id+" "+op+" "+room.id},clock.now());
+              } else if (view === "agentsAdmin" && agent && (op === "pause" || op === "resume")) {
+                const on = op === "pause";
+                if (!on && control.agentPausedSince(agent.id)!==undefined && control.agentPausedBy?.(agent.id)===undefined)
+                  return send(res,403,{error:"paused_by_owner",code:"paused_by_owner"});
+                if (control.setAgentPaused(agent.id,on,clock.now(),me.id)) {
+                  if (on) {
+                    router.pauseAgent(agent.id);
+                    if (agent.browser && opts.containers) void sidecars.remove(agent.id);
+                  } else router.wakeAgent(agent.id);
+                  audit.record({kind:on?"agent.pause":"agent.resume",agentId:agent.id,detail:op+" by "+me.id},clock.now());
+                }
+              } else return notFound(res);
+              store.publishEvent({type:"resync"});
+              return send(res,200,{ok:true});
+            }
+            return send(res,200,{
+              people:view==="agentsAdmin"?[]:editable.map(p=>({id:p.id,name:p.displayName,writable:p.canSend,
+                ...(view==="roomsAdmin"?{rooms:people.grants(p.id).rooms.filter(id=>rooms.some(r=>r.id===id))}:{})})),
+              rooms:rooms.map(r=>({id:r.id,name:r.title,archived:!!r.archived})),
+              agents:agents.map(a=>({id:a.id,name:a.name,paused:control.agentPausedSince(a.id)!==undefined})),
+            });
+          }
+          if (view === "roles" && !isFirstOwner(me) && !editor) return notFound(res);
+          if (isFirstOwner(me) || (view === "roles" && editor)) {
             if (method === "POST") {
               const before = managedMap();
-              const outcome = rolePolicy.change(b, members.map(p => p.id));
+              const outcome = rolePolicy.change(b, members.map(p => p.id), editor ? me.id : undefined);
               if (outcome !== "ok") return send(res, outcome === "invalid" ? 400 : 409, { error: outcome, code: outcome });
               reconcileManagers(before);
               audit.record({ kind: "person.access", detail: "roles " + String(b["op"]) + " v" + rolePolicy.snapshot().version +
                 (b["op"] === "assign" ? " " + String(b["personId"]) : "") + " " + String(b["id"]) }, clock.now());
             }
             const { roles, version, defaultId } = rolePolicy.snapshot();
-            return send(res, 200, { roles, version, defaultId, people: members.map(p => ({
+            return send(res, 200, { roles, version, defaultId, delegated: editor, people: members.filter(p => !editor || (p.id!==me.id && !rolePolicy.isAdmin(p.id))).map(p => ({
               id: p.id, name: p.displayName, roleId: rolePolicy.idFor(p.id), writable: p.canSend,
             })) });
           }
@@ -5377,6 +5446,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             personState: me.state,
             ...(me.locale ? { locale: me.locale } : {}),
             ...(rolePolicy && local && (isFirstOwner(me) || (me.role === "member" && me.state === "approved" && rolePolicy.custom(me.id))) ? { memberRoles: isFirstOwner(me) ? "admin" : "member" } : {}),
+            ...(rolePolicy && local && me.role==="member" && me.state==="approved" && rolePolicy.custom(me.id)
+              ? { memberCapabilities: rolePolicy.role(me.id)?.permissions ?? [] } : {}),
             ...(me.id === OWNER_ID ? { firstOwner: true } : {}),
             ...(scoped ? { scopedOwner: true } : {}),
             ...(status ? { status } : {}),
@@ -6121,7 +6192,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const set = new Set(managedBy(session!.person.id));
             // A member who manages no agent still finds the route missing, like any owner route (scenario 11).
             if (set.size === 0) { audit.record({ kind: "owner.refused", detail: `GET /api/requests by member ${session!.person.id}: manages no agent` }, clock.now()); return notFound(res); }
-            return send(res, 200, { requests: requests.list(state as "open", agentId).filter((r) => set.has(r.agentId)), openCount: requests.list("open").filter((r) => set.has(r.agentId)).length });
+            const allowed = (r: {agentId:string;conversationId:string;kind:string}) => set.has(r.agentId) &&
+              (!rolePolicy?.custom(session!.person.id) || (canSee(session!.person,r.conversationId) && r.kind!=="password" && r.kind!=="approval"));
+            return send(res, 200, { requests: requests.list(state as "open", agentId).filter(allowed), openCount: requests.list("open").filter(allowed).length });
           }
           const rsc = scopeOf(session!.person);
           if (rsc) { // D153: requests raised by in-scope agents only, and the count is of those
@@ -6145,7 +6218,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               audit.record({ kind: "owner.refused", ...(r && status !== 404 ? { agentId: r.agentId } : {}), detail: `${key} #${rid} by member ${me.id}: ${why}` }, clock.now());
               return status === 404 ? notFound(res) : send(res, status, { error: code, code });
             };
-            if (!r || !managedBy(me.id).includes(r.agentId)) return refuse(404, "not_found", r ? "not their managed agent" : "no such request");
+            if (!r || !managedBy(me.id).includes(r.agentId) || (rolePolicy?.custom(me.id) && !canSee(me,r.conversationId))) return refuse(404, "not_found", r ? "not their managed agent" : "no such request");
             if (!canPost(me)) return refuse(403, "cannot_send", "read-only");
             if (r.kind === "approval" || r.kind === "password") return refuse(403, "owner_only_request", `a ${r.kind} request is the owner's`);
           }

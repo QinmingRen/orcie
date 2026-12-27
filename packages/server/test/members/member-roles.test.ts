@@ -16,8 +16,12 @@ it("persists role presets without mutating existing accounts on a signup default
     expect(set("save","native",{name:"Overwrite", permissions:[]})).toBe("invalid");
     expect(set("save","",{name:"Owner", permissions:[]})).toBe("invalid");
     expect(set("save","",{name:"Bad",permissions:["owner"]})).toBe("invalid");
+    expect(set("default","enterprise")).toBe("invalid");
+    expect(set("delete","enterprise")).toBe("invalid");
+    expect(set("save","employee",{name:"Employee",permissions:["rolesAdmin"]})).toBe("invalid");
+    expect(set("save","",{name:"Bad cancel",permissions:["cancelTasks"]})).toBe("invalid");
     expect(set("save","",{name:"Coordinator", permissions:["room"]})).toBe("ok");
-    const id = policy.snapshot().roles[1]!.id;
+    const id = policy.snapshot().roles.find(r=>r.name==="Coordinator")!.id;
     expect(set("default",id)).toBe("ok");
     expect(policy.idFor("a")).toBe("native");
     expect(policy.allows("new","room")).toBe(true);
@@ -28,6 +32,7 @@ it("persists role presets without mutating existing accounts on a signup default
     policy.close();
     policy = openMemberRoles(dir,"w");
     expect(policy.idFor("a")).toBe(id);
+    expect(set("save",id,{name:"Coordinator",permissions:["membersAdmin"]})).toBe("invalid");
     expect(set("assign","native",{personId:"a"})).toBe("ok");
     expect(set("delete",id)).toBe("ok");
   } finally {policy.close(); rmSync(dir,{recursive:true,force:true});}
@@ -116,5 +121,47 @@ it("enforces creation, ownership, delegation and DM sharing on existing browser 
     expect((await edit(["own"])).ok).toBe(true);
     expect((await b.get()).managed).toHaveLength(0);
     expect((await a.get()).managed).toHaveLength(0);
+    // Menu visibility never grants the API. Recheck permissions on the original cookie.
+    for (const endpoint of ["/api/tasks","/api/requests","/api/reminders","/api/promises",path+"?view=roles",path+"?view=membersAdmin"]) {
+      expect((await b.call(endpoint)).ok,endpoint).toBe(false);
+    }
+    expect((await edit(["assigned","tasks","reminders","needs"])).ok).toBe(true);
+    for (const endpoint of ["/api/tasks","/api/requests","/api/reminders","/api/promises"]) {
+      expect((await b.call(endpoint)).ok,endpoint).toBe(true);
+    }
+    expect((await admin("default","enterprise")).ok).toBe(false);
+    expect((await admin("assign","enterprise",{personId:a.session.personId})).ok).toBe(true);
+    const view=(name:string,data?:unknown)=>a.call(path+"?view="+name,data);
+    const policy=await (await view("roles")).json() as any;
+    expect(policy.delegated).toBe(true);
+    expect(policy.people.map((x:any)=>x.id)).toEqual([b.session.personId]);
+    const update=(op:string,id:string,extra={})=>view("roles",{version:policy.version,op,id,...extra});
+    expect((await update("assign","enterprise",{personId:b.session.personId})).ok).toBe(false);
+    expect((await update("assign","employee",{personId:a.session.personId})).ok).toBe(false);
+    expect((await update("save","",{name:"Escalation",permissions:["rolesAdmin"]})).ok).toBe(false);
+    expect((await update("save","enterprise",{name:"Changed",permissions:[]})).ok).toBe(false);
+    expect((await update("save","",{name:"Reader",permissions:[]})).ok).toBe(true);
+    const who = {personId:b.session.personId};
+    expect((await view("membersAdmin",{...who,op:"send",allow:false})).ok).toBe(true);
+    expect((await b.get()).writable).toBe(false);
+    expect((await view("membersAdmin",{...who,op:"send",allow:true})).ok).toBe(true);
+    // Preserve the gateway room required for sign-in while revoking a separate native room.
+    const extraRoom=await (await owner.call("/api/rooms",{title:"Extra",agentIds:[]})).json() as any;
+    expect((await view("roomsAdmin",{...who,roomId:extraRoom.id,op:"admit"})).ok).toBe(true);
+    expect((await b.call("/api/conversations/"+extraRoom.id+"/messages")).ok).toBe(true);
+    expect((await view("roomsAdmin",{...who,roomId:extraRoom.id,op:"remove"})).ok).toBe(true);
+    expect((await b.call("/api/conversations/"+extraRoom.id+"/messages")).ok).toBe(false);
+    expect((await view("roomsAdmin",{...who,roomId:extraRoom.id,op:"admit"})).ok).toBe(true);
+    expect((await b.call("/api/conversations/"+extraRoom.id+"/messages")).ok).toBe(true);
+    expect((await view("roomsAdmin",{...who,roomId:extraRoom.id,op:"rename",title:"Renamed"})).ok).toBe(true);
+    const agents=await (await view("agentsAdmin")).json() as any;
+    expect(agents.agents).toContainEqual({id:hired.id,name:"Internal",paused:false});
+    expect(JSON.stringify(agents)).not.toContain(credential);
+    for (const op of ["pause","resume"]) expect((await view("agentsAdmin",{op,agentId:hired.id})).ok).toBe(true);
+    expect((await a.call(profile,{role:"writer"},"PATCH")).ok).toBe(false);
+    expect((await a.call("/api/people")).ok).toBe(false);
+    expect((await view("membersAdmin",{op:"disable",personId:a.session.personId})).ok).toBe(false);
+    expect((await view("membersAdmin",{op:"disable",...who})).ok).toBe(true);
+    expect((await b.call()).ok).toBe(false);
   } finally {await server.stop();rmSync(dir,{recursive:true,force:true});}
 });

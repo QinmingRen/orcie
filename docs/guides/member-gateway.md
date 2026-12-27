@@ -26,14 +26,25 @@ A trusted login issuer can separately opt in with `"nativeGrants":true`. The bro
 
 [Codex] Optional local member roles
 
-Set `ORCIE_MEMBER_ROLES=1` and restart to enable the local role editor. By default both the API and the extra navigation are absent. The first owner uses Roles and permissions to create, edit and assign one preset per approved member. The initial signup policy is Orcie default, which leaves the original management and hiring rules in place. Changing the signup policy leaves existing assignments in place. The Employee preset starts with all six member operations enabled. A member assigned a custom preset sees My workspace. Role edits affect subsequent requests. Reload to refresh menus.
+Set `ORCIE_MEMBER_ROLES=1` and restart to enable the local role editor. By default both the API and the extra navigation are absent. The first owner uses Roles and permissions to create, edit and assign one preset per approved member. The initial signup policy is Orcie default, which leaves the original management and hiring rules in place. Changing the signup policy leaves existing assignments in place. The Employee preset starts with all six member operations enabled. Members on a custom preset use the existing Home, Needs you, Reminders, Agents, Tasks and Org chart navigation. Opening a page does not grant an action. Role edits affect subsequent requests. Reload to refresh menus.
 
-* Create rooms with your own or managed agents. Owners continue to grant room access to other people.
+* Create rooms with your own or managed agents. Owners and authorized room administrators grant room access to other people.
 * Hire the first built-in agent or hire more through the existing org route. The default provider, quota and readiness checks still apply.
 * Register an external agent. Its credential is returned once. Replacing it requires registration and management permissions.
 * Manage your own eligible agents, including editing built-in profiles and revoking your own external agent tokens.
 * Share direct chat with another approved member. You may withdraw shares you granted. Native owners can also remove access in People.
 * Manage assigned agents subject to the existing reporting relationships. A role alone never assigns an agent.
+
+[Codex] Additional permissions
+
+The editor lists approved members with name and account ID search, a role filter and 20 rows per page. Filtering happens in the browser over the directory returned by the server. Existing Employee installations keep their permissions. Access to requests, reminders and promises, tasks, and task cancellation is separately configurable and initially off for Employee. These views stay scoped to managed agents. Cancellation requires task access. Requests also require a visible conversation and exclude password and approval requests. These gates apply to the optional gateway activity projection too.
+
+Enterprise administrator is an editable template. It is never assigned during installation or migration. Only the first owner grants administrative roles. They cannot become signup defaults. The four administrative permissions can be granted separately on a dedicated role:
+
+* Members can be made read-only, allowed to send or disabled. Restoring an account requires the owner.
+* Role editors manage ordinary roles and assignments, including the ordinary signup default. They cannot change their own or other administrators' privileges.
+* Room administrators rename, archive, restore and manage ordinary members' access to local rooms. Direct messages, mirrors and shared rooms are excluded. Removing a member's last gateway room can end their sign-in.
+* Agent administrators pause and resume eligible workers. They cannot override owner pauses. Directory responses exclude messages, credentials and agent configurations.
 
 The site owner's platform, provider account, secret and system controls stay on their existing owner-only paths. Member presets do not lift read-only or viewer restrictions. Role changes do not undo earlier room or DM grants, revoke issued external credentials, or remove reporting relationships. Review these separately when offboarding. Reverting to Orcie default or disabling the opt-in restores native manager rules for existing relationships. The settings and share attribution are workspace-scoped tables in orcie.db. Back up the database with the native workspace.
 

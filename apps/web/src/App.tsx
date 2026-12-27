@@ -72,7 +72,7 @@ import { Outbox } from "./outbox";
 import { parseLocation, formatLocation, afterTwoFactor, type Location, type SettingsSection } from "./routes";
 import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
-import { MemberRoles } from "./MemberRoles";
+import { MemberRoles, DirectoryDialog, type MemberStart } from "./MemberRoles";
 import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
 import { unsentReason } from "./unsent";
@@ -267,6 +267,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
   // D125: a member who manages agents may add them to rooms they post in. Read once per session (and after an add); empty for anyone else.
   // #279 [automapal-orcie-frontend]: read again each time a member opens the org chart, which draws the same list.
+  const [directory,setDirectory]=useState<"membersAdmin"|"roomsAdmin">();
+  const [memberStart,startMember]=useState<MemberStart>();
   const [roleToolsOpen, setRoleToolsOpen] = useState(false);
   const [managed, setManaged] = useState<readonly ManagedOrgAgent[]>([]);
   // #1317 [automapal-orcie-fe-3]: whether that list has been read, so a manager opening /needs isn't told it is the owner's page first.
@@ -395,7 +397,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // #1317 [automapal-orcie-fe-3]: a manager answers their agents' decision, input and fyi requests on Needs you. The stream sends
   // members no `request` events, so the bell is read at load and every minute (and after a resync), and `memberNeedsTick` makes an
   // open Needs you page read its list again on the same beat.
-  const memberNeeds = !isOwner && requestsOk && managed.length > 0;
+  const memberUI = !isOwner && api.memberRoles === "member";
+  const hasMember = (key:string) => memberUI && api.memberCapabilities.includes(key);
+  const canAct = (key:string) => hasMember(key) && canSend === true;
+  const memberNeeds = !isOwner && requestsOk && managed.length > 0 && (!memberUI || hasMember("needs"));
+  function memberChanged() {
+    void Promise.all([api.conversations(),api.managedOrg()]).then(([list,agents])=>{
+      setConversations(list);
+      setManaged(agents);
+    }).catch(e=>{if(e instanceof SignedOutError)goSignedOut();});
+  }
   const [memberNeedsTick, setMemberNeedsTick] = useState(0);
   useEffect(() => {
     if (!memberNeeds) return;
@@ -1405,7 +1416,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // or an empty org chart; say it is the owner's page and offer the first room they have.
   // #279 [automapal-orcie-frontend]: except the org chart, which shows a member the agents that report to them (GET /api/org).
   // #1317 [automapal-orcie-fe-3]: and Needs you, for a manager (or while it isn't known yet whether they manage any agent).
-  const memberOwnerPage = !isOwner && OWNER_PAGES.has(location.kind) && location.kind !== "org"
+  const memberOwnerPage = !isOwner && !(memberUI && ["needs","tasks","agents","reminders"].includes(location.kind)) && OWNER_PAGES.has(location.kind) && location.kind !== "org"
     && !(location.kind === "needs" && requestsOk && (memberNeeds || !managedRead));
   const linkParam = page === "settings" ? new URLSearchParams(window.location.search).get("link") : null;
   const linkPending = linkParam === "pending";
@@ -1651,11 +1662,15 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           document.querySelector<HTMLTextAreaElement>("main .mbox-input:not(:disabled)")?.focus();
         }}>{tr("app.skipToComposer")}</a>
       </nav> : null}
-      {roleToolsOpen && api.memberRoles ? <MemberRoles api={api} mode={api.memberRoles} onClose={() => setRoleToolsOpen(false)} /> : null}
-      <Sidebar roleTools={api.memberRoles ? { mode: api.memberRoles, open: () => setRoleToolsOpen(true) } : undefined} me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && (ownerPages || scopedOwner) ? openPage : undefined} noPeople={scopedOwner && !ownerPages} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && (ownerPages || scopedOwner) ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && (ownerPages || scopedOwner) ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
-        onOpenNeeds={(isOwner && ownerPages && requestsOk) || memberNeeds ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount + roomReqCount}
-        onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
-        onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
+      {roleToolsOpen && (api.memberRoles==="admin" || canAct("rolesAdmin")) ? <MemberRoles api={api} mode="admin" onClose={() => setRoleToolsOpen(false)} /> : null}
+      {directory && canAct(directory) ? <DirectoryDialog api={api} view={directory} onClose={()=>setDirectory(undefined)}/> : null}
+      {memberStart && canAct(memberStart) ? <MemberRoles key={memberStart} api={api} mode="member" start={memberStart} onChanged={memberChanged} onClose={()=>startMember(undefined)} /> : null}
+      <Sidebar roleTools={api.memberRoles==="admin" || canAct("rolesAdmin") ? {open: () => setRoleToolsOpen(true)} : undefined}
+        onMembers={canAct("membersAdmin")?()=>setDirectory("membersAdmin"):undefined}
+        onRooms={canAct("roomsAdmin")?()=>setDirectory("roomsAdmin"):undefined} me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && (ownerPages || scopedOwner) ? openPage : undefined} noPeople={scopedOwner && !ownerPages} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : canAct("hire")?()=>startMember("hire"):undefined} onNewRoom={isOwner ? () => void showRoomForm() : canAct("room")?()=>startMember("room"):undefined} onOpenOrg={openOrg} orgOpen={orgOpen} onOpenAudit={isOwner && (ownerPages || scopedOwner) ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={memberUI || (isOwner && ownerPages) ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={memberUI || (isOwner && ownerPages) ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={memberUI || (isOwner && (ownerPages || scopedOwner)) ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
+        onOpenNeeds={memberUI || (isOwner && ownerPages && requestsOk) || memberNeeds ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount + roomReqCount}
+        onQuickSwitch={openSwitcher} onOpenHome={memberUI ? ()=>{goHome();setHomeOnPhone(true);} : isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
+        onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : canAct("external")?()=>startMember("external"):undefined}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined}
         phoneNotice={isOwner && drain?.draining ? <DrainBanner state={drain} onSkip={skipDrain} testId="drain-banner-phone" />
           : showClaudeBanner ? claudeBanner("claude-banner-phone")
@@ -1714,7 +1729,40 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         ) : null}
         {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>{tr("app.dismiss")}</button></p> : null}
         {panel === "none" && location.kind === "home" && isOwner && vmOk ? <VmHomeBanner api={api} onOpenSettings={ownerPages ? () => openPage("settings") : undefined} /> : null}
-        {panel === "none" && location.kind === "home" && !isOwner && ready ? (
+        {panel==="none" && memberUI && location.kind==="home" && ready ? (
+          <section className="admin member-roles mr-inline" data-testid="member-landing">
+            <h1>{tr("side.home")}</h1>
+            <p>{tr(conversations.length ? "memberRoles.homeNote" : "app.member.none")}</p>
+            {(["room","member-dm"] as const).map(kind=>{
+              const rows=unarchived(conversations).filter(c=>c.kind===kind);
+              return rows.length ? <section key={kind}>
+                <h3>{tr(kind==="room"?"side.rooms":"side.agents")}</h3>
+                <div className="mr-flex">{rows.map(c=><button key={c.id} onClick={()=>open(c)}>{kind==="room"?"# ":""}{c.title}</button>)}</div>
+              </section>:null;
+            })}
+            <div className="mr-flex">
+              {canAct("room")&&<button onClick={()=>startMember("room")}>{tr("memberRoles.newRoom")}</button>}
+              <button onClick={openAgents}>{tr("side.agents")}</button>
+              <button onClick={openOrg}>{tr("side.org")}</button>
+            </div>
+          </section>
+        ):null}
+        {panel==="none" && memberUI && agentsOpen ? <MemberRoles api={api} mode="member" onChanged={memberChanged} fleet={canAct("agentsAdmin")} onClose={goHome}/> : null}
+        {panel==="none" && memberUI && (needsOpen||tasksOpen||remindersOpen) && managedRead &&
+          (needsOpen ? !memberNeeds : !hasMember(location.kind)||!managed.length) ? (
+          <section className="admin" data-testid="member-empty">
+            <div className="page-head"><button className="back" onClick={goHome} aria-label={tr("gs.back")}>‹</button>
+              <h1>{tr(needsOpen?"gs.tip.needs.name":tasksOpen?"side.tasks":"side.reminders")}</h1></div>
+            <p className="admin-note">{tr(hasMember(location.kind) && !managed.length?"memberRoles.noneManaged":"memberRoles.noAccess")}</p>
+          </section>
+        ):null}
+        {panel==="none" && tasksOpen && hasMember("tasks") && managed.length>0 ?
+          <TasksPage member allowCancel={canAct("cancelTasks")} api={api} agents={managed} onSignedOut={goSignedOut} onBack={goHome}/> : null}
+        {panel==="none" && location.kind==="reminders" && hasMember("reminders") && managed.length>0 ?
+          <RemindersPage member api={api} agents={managed} agentId={location.agentId}
+            onPickAgent={(agentId)=>{const loc={kind:"reminders" as const,agentId};window.history.replaceState({},"",formatLocation(loc));setLocation(loc);}}
+            onSignedOut={goSignedOut} onBack={goHome}/> : null}
+        {panel === "none" && location.kind === "home" && !isOwner && !memberUI && ready ? (
           <section className="member-landing" data-testid="member-landing">
             <h1>{tr(conversations.length > 0 ? "app.member.pick" : "app.member.none")}</h1>
           </section>

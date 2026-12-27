@@ -41,7 +41,8 @@ export function taskLabel(task: TaskView): string {
   return t(STATE_KEY[task.state]);
 }
 
-export function TasksPage({ api, agents, onSignedOut, onBack }: {
+export function TasksPage({ api, agents, onSignedOut, onBack, member=false, allowCancel=false }: {
+  member?: boolean; allowCancel?: boolean;
   api: Api; agents: readonly PlanAgent[]; onSignedOut: () => void; onBack?: (() => void) | undefined;
 }) {
   const tr = useT();
@@ -123,11 +124,11 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
         {tr("side.tasks")}
       </h1>
-      <p className="admin-sub page-lead">{tr("tasks.lead")}</p>
+      <p className="admin-sub page-lead">{tr(member ? "memberRoles.myTasks" : "tasks.lead")}</p>
       <div className="plans-filters">
         <label>{tr("tasks.agent")}
           <select data-testid="tasks-agent" value={agentId ?? ""} onChange={(e) => setAgentId(e.target.value || undefined)}>
-            <option value="">{tr("tasks.allAgents")}</option>
+            <option value="">{tr(member ? "memberRoles.myScope" : "tasks.allAgents")}</option>
             {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
           </select>
         </label>
@@ -141,7 +142,7 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
       {error ? <p className="error" role="alert" id={errorId} data-testid="tasks-error">{error}</p> : null}
       <p className="sr-only" role="status" data-testid="tasks-status">{did}</p>
 
-      {adding ? (
+      {member ? null : adding ? (
         <form className="provider-signin vault-form tasks-add" data-testid="task-add-form" onSubmit={(e) => { e.preventDefault(); void add(); }}
           onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); closeAdd(); } }}>
           <h2>{tr("tasks.add.open")}</h2>
@@ -179,9 +180,9 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
               {t.result ? <small className="task-result" data-testid="task-result">{tr("tasks.result", { text: t.result })}</small> : null}
             </span>
             <span className="plans-actions">
-              {t.held && !t.cancelled ? <button type="button" data-testid="task-approve" aria-disabled={busy} aria-describedby={rowDesc(t.id, "approve")} onClick={() => void act(t.id, "approve")}>{tr("tasks.approve")}</button> : null}
-              {!t.cancelled && (t.state === "queued" || t.state === "running" || t.state === "blocked") ? <button type="button" className="danger" data-testid="task-cancel" aria-disabled={busy} aria-describedby={rowDesc(t.id, "cancel")} onClick={() => void act(t.id, "cancel")}>{tr("common.cancel")}</button> : null}
-              {t.cancelled || t.state === "failed" || t.state === "blocked" ? <button type="button" data-testid="task-retry" aria-disabled={busy} aria-describedby={rowDesc(t.id, "retry")} onClick={() => void act(t.id, "retry")}>{tr("common.retry")}</button> : null}
+              {!member && t.held && !t.cancelled ? <button type="button" data-testid="task-approve" aria-disabled={busy} aria-describedby={rowDesc(t.id, "approve")} onClick={() => void act(t.id, "approve")}>{tr("tasks.approve")}</button> : null}
+              {(!member || allowCancel) && !t.cancelled && (t.state === "queued" || t.state === "running" || t.state === "blocked") ? <button type="button" className="danger" data-testid="task-cancel" aria-disabled={busy} aria-describedby={rowDesc(t.id, "cancel")} onClick={() => void act(t.id, "cancel")}>{tr("common.cancel")}</button> : null}
+              {!member && (t.cancelled || t.state === "failed" || t.state === "blocked") ? <button type="button" data-testid="task-retry" aria-disabled={busy} aria-describedby={rowDesc(t.id, "retry")} onClick={() => void act(t.id, "retry")}>{tr("common.retry")}</button> : null}
             </span>
           </li>
         ))}

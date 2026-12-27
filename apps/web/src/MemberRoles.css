@@ -120,7 +120,9 @@ dialog.member-roles {
   background: var(--accent);
   color: var(--on-accent);
 }
-.member-roles button { transition: none; }
+.member-roles button {
+  transition: none;
+}
 .member-roles .mr-flex > :first-child:not(button) {
   flex: 1;
   min-width: 125px;
@@ -209,4 +211,49 @@ dialog.member-roles {
   .member-roles h2 {
     font-size: 18px;
   }
+}
+
+.member-roles .mr-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.member-roles .mr-search input[type="search"] {
+  margin: 0;
+  flex: 1 1 200px;
+}
+.member-roles .mr-paging {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 12px 0;
+}
+.member-roles .mr-paging button {
+  min-height: 32px;
+  padding: 4px 9px;
+}
+
+.member-roles .mr-group {
+  margin: 16px 0;
+}
+.member-roles .mr-check:has(input:disabled) {
+  opacity: 0.6;
+}
+.member-roles.mr-inline {
+  width: 100%;
+  box-sizing: border-box;
+  line-height: 1.55;
+  font-size: 14px;
+}
+.mr-inline h1 {
+  margin-right: auto;
+}
+.mr-inline h3 {
+  margin-bottom: 12px;
+}
+.mr-inline .mr-flex button {
+  overflow-wrap: anywhere;
+}
+.member-roles .mr-search {
+  margin-top: 12px;
 }
